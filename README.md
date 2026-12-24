@@ -10,7 +10,7 @@ Interactive 3D web visualization illustrating conceptual crawler-crane boom swin
 - **3D Clearance Telemetry:** Real-time segment-to-segment distance computation between the lattice boom, hoist line, suspended pile, and counterweight tail against wind-swaying catenary conductors and RoW bounding boxes.
 - **Voltage Class & Wind Modeling:** Switch between conceptual reference voltage classes (`12.5 kV`, `69 kV`, `138 kV`, `345 kV`) and coastal wind gusts (`0–38 mph`) to observe envelope changes, pendulum sway, and dynamic encroachment arcs.
 - **US Customary & SI Metric Units:** Instant top-bar toggle (`US` / `SI`).
-- **Showcase Video Export:** Built-in `MediaRecorder` compositor (`R` key shortcut) exports a 16-second automated orbit in **1:1 (1080×1080)** or **16:9 (1920×1080)** with WebM/MP4 fallback.
+- **Showcase Video Export:** Built-in `MediaRecorder` compositor (`R` key shortcut) exports a 30-second automated orbit in **1:1 (1080×1080)** or **16:9 (1920×1080)** with WebM/MP4 fallback.
 - **Mobile-First Controls:** Touch-friendly `OrbitControls`, adaptive pixel ratio / shadow map sizing on coarse-pointer devices, and a collapsible control drawer on narrow viewports.
 
 ## Local Development
@@ -29,7 +29,7 @@ npm run preview
 
 ## Video Export
 
-Press **`R`** to open the export modal. Choose **1:1 Square (`1080×1080`)** or **16:9 Wide (`1920×1080`)** and start the 16-second automated orbit. For smoother 1080p frame pacing, desktop Chromium browsers are recommended.
+Press **`R`** to open the export modal. Choose **1:1 Square (`1080×1080`)** or **16:9 Wide (`1920×1080`)** and start the 30-second automated orbit. For smoother 1080p frame pacing, desktop Chromium browsers are recommended.
 
 ## Tech Stack
 

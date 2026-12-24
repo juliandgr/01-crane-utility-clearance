@@ -31,7 +31,7 @@ export class ShowcaseRecorder {
     this.recording = false;
     this.aspectMode = '1:1';
     this.resMode = '2k';
-    this.durationMs = 16000;
+    this.durationMs = 30000;
     this.startTime = 0;
 
     this.compCanvas = document.createElement('canvas');
