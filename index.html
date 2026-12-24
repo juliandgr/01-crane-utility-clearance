@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self';" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Crane &amp; Utility Clearance — Coastal Trestle Diorama</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="loading-screen" class="loading-screen" role="status" aria-live="polite">
+      <div class="loading-card">
+        <div class="loading-spinner" aria-hidden="true"></div>
+        <span class="loading-title">Crane &amp; Utility Clearance</span>
+        <span class="loading-sub" id="loading-sub">Preparing coastal diorama…</span>
+      </div>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <!-- Top Header & Compact Status -->
+    <header class="hud-header">
+      <div class="title-block">
+        <span class="eyebrow">Conceptual Field Simulation</span>
+        <h1>Crane &amp; Utility Clearance</h1>
+      </div>
+      <div class="header-actions">
+        <div class="status-pill is-clear" id="status-pill" role="status" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="status-text">Clear of Reference Zone</span>
+        </div>
+        <div class="unit-toggle" role="group" aria-label="Unit system">
+          <button type="button" id="btn-unit-us" class="is-active" data-unit="us">US</button>
+          <button type="button" id="btn-unit-si" data-unit="si">SI</button>
+        </div>
+        <button
+          type="button"
+          id="btn-panel-toggle"
+          class="icon-btn panel-toggle-mobile"
+          title="Toggle controls"
+          aria-label="Toggle controls"
+          aria-expanded="true"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Primary Telemetry Strip -->
+    <aside class="telemetry-strip" aria-label="Live clearance telemetry">
+      <div class="metric">
+        <span class="metric-label"><span class="lbl-full">Min Wire Clearance</span><span class="lbl-short">CLR</span></span>
+        <span class="metric-value" id="metric-wire-dist">-- ft</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label"><span class="lbl-full">Reference MAD</span><span class="lbl-short">MAD</span></span>
+        <span class="metric-value" id="metric-mad">10.0 ft</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label"><span class="lbl-full">Working Radius</span><span class="lbl-short">RAD</span></span>
+        <span class="metric-value" id="metric-radius">-- ft</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label"><span class="lbl-full">Tip Height</span><span class="lbl-short">TIP</span></span>
+        <span class="metric-value" id="metric-tip-h">-- ft</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label"><span class="lbl-full">RoW / Shed Gap</span><span class="lbl-short">RoW</span></span>
+        <span class="metric-value" id="metric-shed-dist">-- ft</span>
+      </div>
+    </aside>
+
+    <!-- Interactive Control Panel -->
+    <section class="control-panel" id="control-panel" aria-label="Simulation controls">
+      <div class="panel-section">
+        <div class="section-label">Scenarios</div>
+        <div class="preset-row">
+          <button type="button" class="preset-btn is-active" data-preset="trestle">Trestle Pick</button>
+          <button type="button" class="preset-btn" data-preset="tight">Tight Swing</button>
+          <button type="button" class="preset-btn" data-preset="encroach">Wind Clash</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="control-row">
+          <div class="control-head">
+            <label for="ctrl-swing">Swing Angle</label>
+            <span class="ctrl-val" id="val-swing">18°</span>
+          </div>
+          <input id="ctrl-swing" type="range" min="-150" max="150" step="1" value="18" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="ctrl-boom">Boom Angle</label>
+            <span class="ctrl-val" id="val-boom">58°</span>
+          </div>
+          <input id="ctrl-boom" type="range" min="28" max="76" step="1" value="58" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="ctrl-pad">Crane Pad Shift</label>
+            <span class="ctrl-val" id="val-pad">0.0 ft</span>
+          </div>
+          <input id="ctrl-pad" type="range" min="-10" max="10" step="0.5" value="0" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="ctrl-wind">Coastal Wind Gust</label>
+            <span class="ctrl-val" id="val-wind">12 mph</span>
+          </div>
+          <input id="ctrl-wind" type="range" min="0" max="38" step="1" value="12" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="ctrl-voltage">Line Voltage Class</label>
+            <span class="ctrl-val" id="val-voltage">12.5 kV</span>
+          </div>
+          <select id="ctrl-voltage">
+            <option value="12.5" selected>Distribution — 12.5 kV (10 ft ref)</option>
+            <option value="69">Sub-Transmission — 69 kV (15 ft ref)</option>
+            <option value="138">Transmission — 138 kV (20 ft ref)</option>
+            <option value="345">High Voltage — 345 kV (25 ft ref)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="panel-section toggles-grid">
+        <label class="toggle-chip">
+          <input type="checkbox" id="chk-envelope" checked />
+          <span>MAD Zone</span>
+        </label>
+        <label class="toggle-chip">
+          <input type="checkbox" id="chk-sweep" checked />
+          <span>Swing Arc</span>
+        </label>
+        <label class="toggle-chip">
+          <input type="checkbox" id="chk-shed" checked />
+          <span>RoW Bounds</span>
+        </label>
+        <label class="toggle-chip">
+          <input type="checkbox" id="chk-deenergize" />
+          <span>De-Energized</span>
+        </label>
+      </div>
+
+      <div class="panel-note" id="panel-advisory">
+        Adjust boom swing, radius, or wind gust to inspect conceptual minimum approach distance (MAD) around live 3-phase lines and adjacent RoW structures.
+      </div>
+    </section>
+
+    <!-- Recording Progress Overlay -->
+    <div class="record-banner" id="record-banner" hidden>
+      <span class="rec-dot"></span>
+      <span id="record-status-text">Recording 1:1 orbit… 0%</span>
+      <button type="button" id="btn-record-stop" class="btn-stop">Stop</button>
+    </div>
+
+    <!-- Discreet Export Dialog -->
+    <div class="modal-backdrop" id="record-modal" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="record-modal-title">
+        <div class="modal-head">
+          <h2 id="record-modal-title">Export Showcase Clip</h2>
+          <button type="button" id="btn-record-close" class="icon-btn" aria-label="Close">×</button>
+        </div>
+        <p class="modal-desc">
+          Runs a smooth 16-second automated orbit and downloads the composited canvas recording (WebM/MP4 fallback). Press <code>R</code> anytime to toggle.
+        </p>
+        <div class="aspect-options" role="radiogroup" aria-label="Aspect ratio">
+          <button type="button" class="aspect-btn is-active" data-aspect="1:1">
+            <strong>1:1 Square</strong>
+            <span id="lbl-aspect-1x1">1440 × 1440</span>
+          </button>
+          <button type="button" class="aspect-btn" data-aspect="16:9">
+            <strong>16:9 Wide</strong>
+            <span id="lbl-aspect-16x9">2560 × 1440</span>
+          </button>
+        </div>
+        <div class="res-options" role="radiogroup" aria-label="Resolution">
+          <button type="button" class="res-btn" data-res="1080p">
+            <strong>1080p</strong>
+            <span>16 Mbps</span>
+          </button>
+          <button type="button" class="res-btn is-active" data-res="2k">
+            <strong>2K QHD</strong>
+            <span>28 Mbps</span>
+          </button>
+          <button type="button" class="res-btn" data-res="4k">
+            <strong>4K UHD</strong>
+            <span>48 Mbps</span>
+          </button>
+        </div>
+        <p class="mobile-hint" id="mobile-rec-hint" hidden>
+          Tip: On mobile GPUs, desktop Chrome yields smoother 1080p frame pacing during export.
+        </p>
+        <div class="modal-actions">
+          <button type="button" id="btn-record-cancel" class="btn-secondary">Cancel</button>
+          <button type="button" id="btn-record-start" class="btn-primary">Start 16s Recording</button>
+        </div>
+      </div>
+    </div>
+
+    <button
+      type="button"
+      id="fps-pill"
+      class="fps-pill"
+      title="Click to minimize/expand FPS readout"
+      aria-label="Toggle FPS counter"
+    >
+      <span class="fps-dot" id="fps-dot"></span>
+      <span id="fps-text">-- FPS</span>
+    </button>
+
+    <!-- Discreet Info / Disclaimer & Credit Footer -->
+    <footer class="hud-footer">
+      <span class="footer-copy">
+        <strong>Educational visualization only</strong> — not for lift planning, design, or PE sign-off.
+        Always follow project plans, utility owner clearances, and a licensed engineer.
+        <span class="footer-credit">· Created by Julian Gomez</span>
+      </span>
+      <span class="footer-right">
+        <span class="kbd-hint">Drag to orbit · Scroll/pinch to zoom</span>
+        <button
+          type="button"
+          id="btn-footer-rec"
+          class="footer-rec-btn"
+          title="Export showcase clip (R)"
+          aria-label="Open video export"
+        >
+          <span class="footer-rec-dot" aria-hidden="true"></span>
+          <span>Rec</span>
+        </button>
+      </span>
+    </footer>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
