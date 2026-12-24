@@ -1,271 +1,302 @@
-import { formatLength, formatSpeed } from './units.js';
+import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 
-function pickSupportedMime() {
-  // Prefer hardware-accelerated H.264 / fast VP8 before heavy software VP9
-  const candidates = [
-    'video/mp4;codecs=avc1.42E01E',
-    'video/mp4;codecs=avc1',
-    'video/mp4',
-    'video/webm;codecs=h264',
-    'video/webm;codecs=vp8',
-    'video/webm',
-  ];
-  if (typeof MediaRecorder === 'undefined') return '';
-  for (const type of candidates) {
-    if (MediaRecorder.isTypeSupported(type)) return type;
+const PRESETS = {
+  '1:1': {
+    '1080p': { w: 1080, h: 1080, fps: 30, bps: 8_000_000 },
+    '2k':    { w: 1440, h: 1440, fps: 30, bps: 14_000_000 },
+    '4k':    { w: 2160, h: 2160, fps: 30, bps: 24_000_000 },
+  },
+  '16:9': {
+    '1080p': { w: 1920, h: 1080, fps: 30, bps: 8_000_000 },
+    '2k':    { w: 2560, h: 1440, fps: 30, bps: 14_000_000 },
+    '4k':    { w: 3840, h: 2160, fps: 30, bps: 24_000_000 },
+  },
+};
+
+const APP_TITLE = 'Crane Utility Clearance';
+const FILE_SLUG = 'crane-utility-clearance';
+const ORBIT_R = 52;
+const ORBIT_Y = 30;
+const ORBIT_TARGET = [0, 3.0, 0];
+const ARC_START = Math.PI * -0.15;
+const ARC_SWEEP = Math.PI * 1.35;
+
+async function pickH264Config(w, h, fps, bps) {
+  const codecs = ['avc1.640028', 'avc1.4d002a', 'avc1.42002a', 'avc1.42001f'];
+  for (const codec of codecs) {
+    const cfg = {
+      codec,
+      width: w,
+      height: h,
+      bitrate: bps,
+      framerate: fps,
+      hardwareAcceleration: 'prefer-hardware',
+    };
+    try {
+      const sup = await VideoEncoder.isConfigSupported(cfg);
+      if (sup.supported) return cfg;
+    } catch {}
+    // Retry without hardware preference
+    const swCfg = { ...cfg, hardwareAcceleration: 'no-preference' };
+    try {
+      const sup = await VideoEncoder.isConfigSupported(swCfg);
+      if (sup.supported) return swCfg;
+    } catch {}
   }
-  return '';
+  return null;
 }
 
-/**
- * Automated showcase orbit recorder that composites the live WebGL frame
- * together with a minimal telemetry HUD onto an offscreen 2D canvas.
- */
+function wrapText(ctx, text, maxWidth, maxLines = 2) {
+  const words = (text || '').split(/\s+/);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = test;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.slice(0, maxLines);
+}
+
 export class ShowcaseRecorder {
   constructor({ renderer, onProgress, onComplete, onError }) {
     this.renderer = renderer;
     this.onProgress = onProgress;
     this.onComplete = onComplete;
     this.onError = onError;
-
     this.recording = false;
-    this._lastCaptureMs = 0;
-    this.aspectMode = '1:1';
-    this.resMode = '2k';
-    this.durationMs = 30000;
-    this.startTime = 0;
-
-    this.compCanvas = document.createElement('canvas');
-    this.ctx = this.compCanvas.getContext('2d', { alpha: false });
-    this.recorder = null;
-    this.chunks = [];
-    this.mimeType = '';
-
-    // Save camera/renderer dimensions to restore cleanly after export
-    this.savedSize = { w: window.innerWidth, h: window.innerHeight };
-    this.savedPixelRatio = 1;
-    this.savedCamPose = null;
+    this.durationSec = 30;
+    this._ready = false;
+    this._stopping = false;
+    this._frameIdx = 0;
+    this._totalFrames = 900;
+    this._muxer = null;
+    this._target = null;
+    this._encoder = null;
+    this._compCanvas = null;
+    this._compCtx = null;
+    this._saved = null;
+    this._aspectMode = '1:1';
+    this._resMode = '1080p';
+    this._cfg = PRESETS['1:1']['1080p'];
   }
 
-  getPresetConfig(aspectMode, resMode = '2k') {
-    const table = {
-      '1080p': { '1:1': { w: 1080, h: 1080 }, '16:9': { w: 1920, h: 1080 }, bitrate: 10_000_000 },
-      '2k':    { '1:1': { w: 1440, h: 1440 }, '16:9': { w: 2560, h: 1440 }, bitrate: 18_000_000 },
-      '4k':    { '1:1': { w: 2160, h: 2160 }, '16:9': { w: 3840, h: 2160 }, bitrate: 30_000_000 },
-    };
-    const row = table[resMode] || table['2k'];
-    const dims = row[aspectMode] || row['1:1'];
-    return { w: dims.w, h: dims.h, bitrate: row.bitrate };
+  getPresetConfig(aspectMode, resMode = '1080p') {
+    return (PRESETS[aspectMode] || PRESETS['1:1'])[resMode] || PRESETS['1:1']['1080p'];
   }
 
-  start({ aspectMode, resMode = '2k', camera, controls, updateFrustum }) {
+  async start({ aspectMode, resMode = '1080p', camera, controls, updateFrustum }) {
     if (this.recording) return;
-
-    const mime = pickSupportedMime();
-    if (!mime) {
-      this.onError?.('MediaRecorder is not supported in this browser.');
+    if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
+      this.onError?.('WebCodecs MP4 export requires modern Chrome, Edge, or Safari.');
       return;
     }
 
-    this.aspectMode = aspectMode;
-    this.resMode = resMode;
-    this.mimeType = mime;
-    const { w, h, bitrate } = this.getPresetConfig(aspectMode, resMode);
-    this.compCanvas.width = w;
-    this.compCanvas.height = h;
-    this.ctx.imageSmoothingEnabled = true;
-    this.ctx.imageSmoothingQuality = 'high';
+    this._aspectMode = aspectMode;
+    this._resMode = resMode;
+    this._cfg = this.getPresetConfig(aspectMode, resMode);
+    const { w, h, fps, bps } = this._cfg;
+    this._totalFrames = this.durationSec * fps;
+    this._frameIdx = 0;
+    this._stopping = false;
+    this._ready = false;
 
-    this.savedSize = { w: window.innerWidth, h: window.innerHeight };
-    this.savedPixelRatio = this.renderer.getPixelRatio();
-    this.savedCamPose = {
-      pos: camera.position.clone(),
+    const encConfig = await pickH264Config(w, h, fps, bps);
+    if (!encConfig) {
+      this.onError?.('H.264 MP4 encoding is not supported at this resolution. Try 1080p.');
+      return;
+    }
+
+    this._saved = {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      pixelRatio: this.renderer.getPixelRatio(),
+      camPos: camera.position.clone(),
       target: controls.target.clone(),
+      zoom: camera.zoom,
+      controlsEnabled: controls.enabled,
     };
 
-    // Temporarily render WebGL at crisp native export dimensions
+    this._compCanvas = document.createElement('canvas');
+    this._compCanvas.width = w;
+    this._compCanvas.height = h;
+    this._compCtx = this._compCanvas.getContext('2d', { alpha: false });
+
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(w, h, false);
     updateFrustum(w / h);
+    camera.zoom = aspectMode === '1:1' ? 0.92 : 1.02;
+    camera.updateProjectionMatrix();
+    controls.enabled = false;
 
-    const stream = this.compCanvas.captureStream(30);
-    this.chunks = [];
+    this._target = new ArrayBufferTarget();
+    this._muxer = new Muxer({
+      target: this._target,
+      video: { codec: 'avc', width: w, height: h },
+      fastStart: 'in-memory',
+    });
 
-    try {
-      this.recorder = new MediaRecorder(stream, {
-        mimeType: mime,
-        videoBitsPerSecond: bitrate,
-      });
-    } catch {
-      this.recorder = new MediaRecorder(stream);
-      this.mimeType = this.recorder.mimeType || 'video/webm';
-    }
-
-    this.recorder.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) this.chunks.push(ev.data);
-    };
-
-    this.recorder.onstop = () => {
-      const ext = this.mimeType.includes('mp4') ? 'mp4' : 'webm';
-      const blob = new Blob(this.chunks, { type: this.mimeType || 'video/webm' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-      a.download = `crane-utility-clearance-${this.aspectMode.replace(':', 'x')}-${this.resMode}-${stamp}.${ext}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-      this.onComplete?.(ext);
-    };
+    this._encoder = new VideoEncoder({
+      output: (chunk, meta) => this._muxer.addVideoChunk(chunk, meta),
+      error: (err) => {
+        console.error('MP4 VideoEncoder error:', err);
+        this.onError?.('MP4 encoding failed — try 1080p.');
+        this.stop({ camera, controls, updateFrustum });
+      },
+    });
+    this._encoder.configure(encConfig);
 
     this.recording = true;
-    this.startTime = performance.now();
-    this.recorder.start(1000);
+    this._ready = true;
   }
 
-  /**
-   * Advances automated orbit and composites frame onto recording canvas.
-   * Returns true if still recording.
-   */
-  tick({ camera, controls, scene, state, telemetry, updateFrustum }) {
-    if (!this.recording) return false;
-    const _nowCap = performance.now();
-    if (this._lastCaptureMs && _nowCap - this._lastCaptureMs < 32) return;
-    this._lastCaptureMs = _nowCap;
+  tick({ camera, controls, scene, updateFrustum }) {
+    if (!this.recording || !this._ready || this._stopping) return;
+    // Backpressure: wait a frame if encoder queue is full so zero frames are dropped!
+    if (this._encoder.encodeQueueSize > 4) return;
 
-    const elapsed = performance.now() - this.startTime;
-    const progress = Math.min(1, elapsed / this.durationMs);
+    const p = Math.min(1, this._frameIdx / this._totalFrames);
+    this.onProgress?.(p);
 
-    // Smooth 360° showcase orbit around diorama center with subtle elevation breathing
-    const angle = progress * Math.PI * 2 + Math.PI * 0.22;
-    const radius = 58;
-    const y = 40 + Math.sin(progress * Math.PI * 2) * 3.5;
+    const ease = 0.5 - 0.5 * Math.cos(p * Math.PI);
+    const az = ARC_START + ease * ARC_SWEEP;
+    const y = ORBIT_Y + Math.sin(p * Math.PI * 2) * 2.5;
+    controls.target.set(ORBIT_TARGET[0], ORBIT_TARGET[1], ORBIT_TARGET[2]);
     camera.position.set(
-      controls.target.x + Math.cos(angle) * radius,
+      ORBIT_TARGET[0] + Math.sin(az) * ORBIT_R,
       y,
-      controls.target.z + Math.sin(angle) * radius
+      ORBIT_TARGET[2] + Math.cos(az) * ORBIT_R
     );
     camera.lookAt(controls.target);
 
-    // Render live scene at target export dimensions
     this.renderer.render(scene, camera);
 
-    const w = this.compCanvas.width;
-    const h = this.compCanvas.height;
-    const ctx = this.ctx;
-
+    const ctx = this._compCtx;
+    const { w, h, fps } = this._cfg;
     ctx.drawImage(this.renderer.domElement, 0, 0, w, h);
 
-    // Minimalist engineering overlay badge (scaled proportionally from height so 16:9 and 1:1 stay balanced)
-    const scale = h / 1080;
-    const pad = Math.round(36 * scale);
+    // Composite clean top title + broadcast-grade bottom Live Field Insight card onto every MP4 frame!
+    const s = h / 1080;
+    const pad = Math.round(28 * s);
+    const insight = window.__liveInsight || {};
+    const mode = insight.mode || 'ok';
+    const accent = mode === 'fail' ? '#E54E42' : mode === 'warn' ? '#EAB238' : '#3FD6A4';
+    const todTag = window.__todLabel ? `  ·  ${window.__todLabel.toUpperCase()}` : '';
 
-    // Top-left title card
     ctx.save();
-    ctx.fillStyle = 'rgba(20, 32, 42, 0.72)';
-    const boxW = Math.round(420 * scale);
-    const boxH = Math.round(86 * scale);
-    this.#roundRect(ctx, pad, pad, boxW, boxH, Math.round(12 * scale));
-    ctx.fill();
-
-    ctx.fillStyle = '#A8D0E6';
-    ctx.font = `600 ${Math.round(13 * scale)}px "IBM Plex Mono", monospace`;
-    ctx.fillText('CONCEPTUAL FIELD SIMULATION', pad + 18 * scale, pad + 28 * scale);
-
-    ctx.fillStyle = '#F2F6F9';
-    ctx.font = `700 ${Math.round(24 * scale)}px "Space Grotesk", sans-serif`;
-    ctx.fillText('Crane & Utility Clearance', pad + 18 * scale, pad + 60 * scale);
-
-    // Bottom telemetry strip
-    const barH = Math.round(64 * scale);
-    const barY = h - pad - barH;
-    ctx.fillStyle = 'rgba(20, 32, 42, 0.76)';
-    this.#roundRect(ctx, pad, barY, w - pad * 2, barH, Math.round(12 * scale));
-    ctx.fill();
-
-    const statusColor = state.deenergized
-      ? '#9EB2BF'
-      : telemetry.isEncroaching
-      ? '#F25A4B'
-      : telemetry.isCaution
-      ? '#F0B840'
-      : '#42D0DD';
-
-    const statusText = state.deenergized
-      ? 'DE-ENERGIZED'
-      : telemetry.isEncroaching
-      ? 'MAD ENCROACHMENT'
-      : telemetry.isCaution
-      ? 'CAUTION MARGIN'
-      : 'CLEAR OF MAD';
-
-    ctx.fillStyle = statusColor;
+    // Top-left title badge
+    ctx.fillStyle = 'rgba(15, 22, 30, 0.90)';
     ctx.beginPath();
-    ctx.arc(pad + 26 * scale, barY + barH / 2, 6 * scale, 0, Math.PI * 2);
+    ctx.roundRect(pad, pad, 530 * s, 90 * s, 12 * s);
+    ctx.fill();
+    ctx.fillStyle = '#9FB3C8';
+    ctx.font = `600 ${Math.round(13 * s)}px "IBM Plex Mono", monospace`;
+    ctx.fillText(`CONCEPTUAL FIELD SIMULATION${todTag}`, pad + 20 * s, pad + 30 * s);
+    ctx.fillStyle = '#F2F6FA';
+    ctx.font = `700 ${Math.round(25 * s)}px "Space Grotesk", sans-serif`;
+    ctx.fillText(APP_TITLE, pad + 20 * s, pad + 66 * s);
+
+    // Bottom Live Field Insight & Phenomenon Card
+    const boxH = Math.round(148 * s);
+    const boxY = h - pad - boxH;
+    const boxW = w - pad * 2;
+    ctx.fillStyle = mode === 'fail' ? 'rgba(38, 16, 18, 0.94)' : mode === 'warn' ? 'rgba(28, 24, 16, 0.94)' : 'rgba(15, 22, 30, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(pad, boxY, boxW, boxH, 14 * s);
     ctx.fill();
 
-    ctx.fillStyle = statusColor;
-    ctx.font = `600 ${Math.round(16 * scale)}px "IBM Plex Mono", monospace`;
-    ctx.fillText(statusText, pad + 42 * scale, barY + 38 * scale);
+    ctx.fillStyle = accent;
+    ctx.fillRect(pad, boxY + 12 * s, 6 * s, boxH - 24 * s);
 
-    const readout = `CLR ${formatLength(telemetry.minWireDistFt, state.unitSystem)}  ·  REF ${formatLength(state.madFt, state.unitSystem)}  ·  ${state.voltageKey} kV  ·  WIND ${formatSpeed(state.windMph, state.unitSystem)}`;
-    ctx.fillStyle = '#E5EEF4';
-    ctx.font = `500 ${Math.round(15 * scale)}px "IBM Plex Mono", monospace`;
-    const rWidth = ctx.measureText(readout).width;
-    ctx.fillText(readout, w - pad - 20 * scale - rWidth, barY + 38 * scale);
+    ctx.beginPath();
+    ctx.arc(pad + 26 * s, boxY + 34 * s, 6 * s, 0, Math.PI * 2);
+    ctx.fill();
 
-    // Micro disclaimer line along very bottom
-    ctx.fillStyle = 'rgba(240, 246, 250, 0.78)';
-    ctx.font = `500 ${Math.round(11 * scale)}px "IBM Plex Mono", monospace`;
-    ctx.fillText(
-      'Educational conceptual visualization only — not for lift planning or PE sign-off.',
-      pad + 6 * scale,
-      h - Math.round(pad * 0.35)
-    );
+    ctx.fillStyle = '#F3F7FA';
+    ctx.font = `700 ${Math.round(20 * s)}px "Space Grotesk", sans-serif`;
+    ctx.fillText(insight.title || insight.statusLabel || APP_TITLE, pad + 42 * s, boxY + 41 * s);
+
+    // Live parameter chips line
+    const chipsLine = (insight.chipPairs || []).slice(0, 5).join('  ·  ');
+    ctx.fillStyle = '#B8CBE0';
+    ctx.font = `500 ${Math.round(13.5 * s)}px "IBM Plex Mono", monospace`;
+    ctx.fillText(chipsLine, pad + 24 * s, boxY + 68 * s);
+
+    // Live 2-line plain-English phenomenon explanation
+    ctx.fillStyle = '#DDE7F0';
+    ctx.font = `400 ${Math.round(15 * s)}px "Space Grotesk", sans-serif`;
+    const lines = wrapText(ctx, insight.body || '', boxW - 48 * s, 2);
+    lines.forEach((ln, idx) => {
+      ctx.fillText(ln, pad + 24 * s, boxY + (96 + idx * 20) * s);
+    });
+
+    // Bottom-right disclaimer & credit
+    const credit = 'Educational visualization only  ·  Created by Julian Gomez';
+    ctx.fillStyle = 'rgba(184, 203, 224, 0.72)';
+    ctx.font = `500 ${Math.round(11.5 * s)}px "IBM Plex Mono", monospace`;
+    ctx.fillText(credit, w - pad - 20 * s - ctx.measureText(credit).width, boxY + boxH - 10 * s);
     ctx.restore();
 
-    this.onProgress?.(progress);
+    // Encode deterministic 30.00 FPS H.264 VideoFrame
+    const frameDurUs = Math.round(1_000_000 / fps);
+    const vf = new VideoFrame(this._compCanvas, {
+      timestamp: this._frameIdx * frameDurUs,
+      duration: frameDurUs,
+    });
+    this._encoder.encode(vf, { keyFrame: this._frameIdx % 60 === 0 });
+    vf.close();
 
-    if (progress >= 1) {
+    this._frameIdx++;
+    if (this._frameIdx >= this._totalFrames) {
       this.stop({ camera, controls, updateFrustum });
-      return false;
     }
-    return true;
   }
 
-  stop({ camera, controls, updateFrustum }) {
-    if (!this.recording) return;
+  async stop({ camera, controls, updateFrustum }) {
+    if (!this.recording || this._stopping) return;
+    this._stopping = true;
     this.recording = false;
-    this._lastCaptureMs = 0;
+    this._ready = false;
 
-    if (this.recorder && this.recorder.state !== 'inactive') {
-      this.recorder.stop();
+    try {
+      if (this._encoder && this._encoder.state !== 'closed') {
+        await this._encoder.flush();
+        this._encoder.close();
+      }
+      if (this._muxer && this._target) {
+        this._muxer.finalize();
+        const blob = new Blob([this._target.buffer], { type: 'video/mp4' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${FILE_SLUG}-${this._aspectMode.replace(':', 'x')}-${this._resMode}.mp4`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      }
+    } catch (err) {
+      console.error('MP4 finalize error:', err);
+      this.onError?.('Failed to finalize MP4 file.');
     }
 
-    // Restore viewport size & camera
-    this.renderer.setPixelRatio(this.savedPixelRatio);
-    this.renderer.setSize(this.savedSize.w, this.savedSize.h, true);
-    updateFrustum(this.savedSize.w / this.savedSize.h);
-    if (this.savedCamPose) {
-      camera.position.copy(this.savedCamPose.pos);
-      controls.target.copy(this.savedCamPose.target);
+    if (this._saved) {
+      this.renderer.setPixelRatio(this._saved.pixelRatio);
+      this.renderer.setSize(this._saved.width, this._saved.height, true);
+      updateFrustum(this._saved.width / this._saved.height);
+      camera.position.copy(this._saved.camPos);
+      controls.target.copy(this._saved.target);
+      camera.zoom = this._saved.zoom;
+      camera.updateProjectionMatrix();
+      controls.enabled = this._saved.controlsEnabled;
       controls.update();
     }
-  }
-
-  #roundRect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
+    this._stopping = false;
+    this.onComplete?.();
   }
 }
