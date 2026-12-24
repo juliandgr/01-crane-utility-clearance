@@ -29,6 +29,7 @@ export class ShowcaseRecorder {
     this.onError = onError;
 
     this.recording = false;
+    this._lastCaptureMs = 0;
     this.aspectMode = '1:1';
     this.resMode = '2k';
     this.durationMs = 30000;
@@ -48,9 +49,9 @@ export class ShowcaseRecorder {
 
   getPresetConfig(aspectMode, resMode = '2k') {
     const table = {
-      '1080p': { '1:1': { w: 1080, h: 1080 }, '16:9': { w: 1920, h: 1080 }, bitrate: 16_000_000 },
-      '2k':    { '1:1': { w: 1440, h: 1440 }, '16:9': { w: 2560, h: 1440 }, bitrate: 28_000_000 },
-      '4k':    { '1:1': { w: 2160, h: 2160 }, '16:9': { w: 3840, h: 2160 }, bitrate: 48_000_000 },
+      '1080p': { '1:1': { w: 1080, h: 1080 }, '16:9': { w: 1920, h: 1080 }, bitrate: 10_000_000 },
+      '2k':    { '1:1': { w: 1440, h: 1440 }, '16:9': { w: 2560, h: 1440 }, bitrate: 18_000_000 },
+      '4k':    { '1:1': { w: 2160, h: 2160 }, '16:9': { w: 3840, h: 2160 }, bitrate: 30_000_000 },
     };
     const row = table[resMode] || table['2k'];
     const dims = row[aspectMode] || row['1:1'];
@@ -121,7 +122,7 @@ export class ShowcaseRecorder {
 
     this.recording = true;
     this.startTime = performance.now();
-    this.recorder.start(250);
+    this.recorder.start(1000);
   }
 
   /**
@@ -130,6 +131,9 @@ export class ShowcaseRecorder {
    */
   tick({ camera, controls, scene, state, telemetry, updateFrustum }) {
     if (!this.recording) return false;
+    const _nowCap = performance.now();
+    if (this._lastCaptureMs && _nowCap - this._lastCaptureMs < 32) return;
+    this._lastCaptureMs = _nowCap;
 
     const elapsed = performance.now() - this.startTime;
     const progress = Math.min(1, elapsed / this.durationMs);
@@ -234,6 +238,7 @@ export class ShowcaseRecorder {
   stop({ camera, controls, updateFrustum }) {
     if (!this.recording) return;
     this.recording = false;
+    this._lastCaptureMs = 0;
 
     if (this.recorder && this.recorder.state !== 'inactive') {
       this.recorder.stop();
