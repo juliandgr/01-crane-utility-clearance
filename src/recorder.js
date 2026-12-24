@@ -3,12 +3,12 @@ import { formatLength, formatSpeed } from './units.js';
 function pickSupportedMime() {
   // Prefer hardware-accelerated H.264 / fast VP8 before heavy software VP9
   const candidates = [
-    'video/webm;codecs=h264',
     'video/mp4;codecs=avc1.42E01E',
+    'video/mp4;codecs=avc1',
+    'video/mp4',
+    'video/webm;codecs=h264',
     'video/webm;codecs=vp8',
     'video/webm',
-    'video/webm;codecs=vp9',
-    'video/mp4',
   ];
   if (typeof MediaRecorder === 'undefined') return '';
   for (const type of candidates) {
